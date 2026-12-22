@@ -1,0 +1,7 @@
+geopandas
+matplotlib
+ortools
+pandas
+pytest
+requests
+scipy
