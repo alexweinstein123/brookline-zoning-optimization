@@ -2,6 +2,8 @@
 
 Massachusetts requires towns with MBTA service to allow apartment buildings near transit. Brookline met the rule with a plan covering mostly land that already has apartments. This project asks: **with the same amount of land and the same building rules, which blocks would leave the most room for new homes?**
 
+Read the [two-page memo](memo/brookline_zoning_memo.pdf) for the findings and recommendations.
+
 ![Map of Brookline's adopted plan and the optimized plan](figures/plan_map.png)
 
 ## Result
