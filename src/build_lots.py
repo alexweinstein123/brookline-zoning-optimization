@@ -1,12 +1,14 @@
 """Score every developable Brookline lot near transit: homes allowed minus homes already there."""
 
-import math
 from pathlib import Path
 
 import geopandas as gpd
+import numpy as np
 import pandas as pd
+import shapely
 
-from capacity import ZoningRules, homes_allowed
+from blocks import OFF_LIMITS
+from capacity import SQFT_PER_HOME, ZoningRules, homes_allowed
 
 DATA = Path(__file__).parents[1] / "data"
 RAW, PROCESSED = DATA / "raw", DATA / "processed"
@@ -14,22 +16,23 @@ SQFT_PER_ACRE = 43560
 
 # One rule for every lot, so plans differ only in location. These are the adopted M-1.5 district rules.
 BASE = dict(stories=3.5, floor_area_ratio=1.5, lot_coverage=0.65, open_space=0.10, parking_per_home=1)
-LOT_CAP = 30  # inferred from the adopted lots; confirm in the zoning bylaw
+LOT_CAP = 30  # 30,000 sq ft of building per lot, north of the D Line only (zoning bylaw 5.06.4.o.2.b)
 
 # The town's UNITS field counts rooms or beds for these: hotels, inns, nursing homes, hospitals
 NOT_HOMES = {"300", "301", "302", "304", "305"}
 # Homes on lots with no tax record, from the use code in the state's land file
 HOMES_BY_CODE = {"101": 1, "104": 2, "105": 3}
 UNDEVELOPABLE = {"132", "392"}
+MAX_SQFT_PER_HOME = 5000  # more building than this per recorded home means the record is missing homes
 
 
 def lot_type(codes: str) -> str:
     """Group a lot by its state use codes. The first match wins."""
     all_codes = [c.strip()[:3] for c in str(codes).split(",")]
     has = lambda *prefixes: any(c.startswith(prefixes) for c in all_codes)
-    if has("9", "09", "304", "305", "35", "14"):
-        return "civic, religious or care"
-    if has("102", "111", "112", "114", "12", "172", "01", "03"):
+    if has("9", "09", "114", "304", "305", "35", "14"):
+        return OFF_LIMITS
+    if has("102", "111", "112", "12", "172", "01", "03"):
         return "apartments, condos or mixed use"
     if has("101"):
         return "single-family"
@@ -51,8 +54,20 @@ def homes_per_lot(tax: pd.DataFrame) -> pd.DataFrame:
         homes_now=("homes", "sum"),
         year_built=("YEAR_BUILT", "max"),
         total_value=("TOTAL_VAL", "sum"),
+        building_sqft=("BLD_AREA", "sum"),
         tax_codes=("USE_CODE", lambda s: ", ".join(sorted(set(s)))),
     )
+
+
+def north_of_d_line(shapes: gpd.GeoSeries) -> np.ndarray:
+    """True for lots north of the D Line, which crosses Brookline from west to east."""
+    green = gpd.read_file(RAW / "green_line.geojson").to_crs(shapes.crs)
+    west, _, east, _ = shapes.total_bounds
+    track = shapely.get_coordinates(green[green.ROUTE == "D - Riverside"].geometry)
+    track = track[(track[:, 0] > west - 1000) & (track[:, 0] < east + 1000)]
+    track = track[track[:, 0].argsort()]
+    middle = shapes.representative_point()
+    return middle.y.to_numpy() > np.interp(middle.x, track[:, 0], track[:, 1])
 
 
 def load():
@@ -70,8 +85,12 @@ def build(land, tax, adopted) -> gpd.GeoDataFrame:
     lots["codes"] = lots.tax_codes.fillna(lots.UseCodes)
     lots["homes_estimated"] = lots.homes_now.isna()
     lots["homes_now"] = lots.homes_now.fillna(lots.UseCodes.str[:3].map(HOMES_BY_CODE))
-    # Mixed-use codes that include homes, but the town lists none
-    lots["homes_uncertain"] = lots.codes.fillna("").str.contains(r"\b(?:01|03)\d") & (lots.homes_now == 0)
+    lots["lot_type"] = lots.codes.map(lot_type)
+    # One big affordable complex is listed with six homes, for example. Estimate these from building size.
+    has_homes = lots.codes.fillna("").str.contains(r"\b(?:102|111|112|114|01\d|03\d)")
+    missing = has_homes & (lots.building_sqft > MAX_SQFT_PER_HOME * lots.homes_now.clip(lower=1))
+    lots.loc[missing, "homes_now"] = (lots.building_sqft[missing] / SQFT_PER_HOME).round()
+    lots["homes_estimated"] |= missing
     lots["developable_acres"] = (lots.SQFT - lots.Tot_Exclud).clip(lower=0) / SQFT_PER_ACRE
 
     near = lots.TRANSIT == "Y"
@@ -88,18 +107,19 @@ def build(land, tax, adopted) -> gpd.GeoDataFrame:
     print(f"Adopted lots dropped: {len(lost)} ({lost.adopted_allowed.sum():.0f} homes allowed)\n")
     lots = lots[keep].copy()
 
-    for column, cap in [("allowed", LOT_CAP), ("allowed_no_cap", math.inf)]:
-        rules = ZoningRules(**BASE, max_homes_per_lot=cap)
-        lots[column] = [homes_allowed(s, e, rules) for s, e in zip(lots.SQFT, lots.Tot_Exclud)]
+    lots["north_of_d_line"] = north_of_d_line(lots.geometry)
+    limited, unlimited = ZoningRules(**BASE, max_homes_per_lot=LOT_CAP), ZoningRules(**BASE)
+    lots["allowed"] = [homes_allowed(s, e, limited if north else unlimited)
+                       for s, e, north in zip(lots.SQFT, lots.Tot_Exclud, lots.north_of_d_line)]
+    lots["allowed_no_cap"] = [homes_allowed(s, e, unlimited) for s, e in zip(lots.SQFT, lots.Tot_Exclud)]
     lots["room"] = (lots.allowed - lots.homes_now).clip(lower=0)
     lots["room_no_cap"] = (lots.allowed_no_cap - lots.homes_now).clip(lower=0)
     lots["adopted_room"] = (lots.adopted_allowed - lots.homes_now).clip(lower=0)
-    lots["lot_type"] = lots.codes.map(lot_type)
 
     keep_columns = {"LOC_ID": "lot_id", "Address": "address", "ACRES": "acres", "SQFT": "sqft", "Tot_Exclud": "excluded_sqft"}
     return lots.rename(columns=keep_columns)[[
         "lot_id", "address", "lot_type", "codes", "acres", "developable_acres", "sqft", "excluded_sqft", "year_built",
-        "total_value", "homes_now", "homes_estimated", "homes_uncertain", "homes_2021", "allowed", "room", "allowed_no_cap", "room_no_cap",
+        "total_value", "homes_now", "homes_estimated", "homes_2021", "allowed", "room", "allowed_no_cap", "room_no_cap", "north_of_d_line",
         "adopted_zone", "adopted_allowed", "adopted_room", "geometry",
     ]]
 
@@ -113,8 +133,7 @@ if __name__ == "__main__":
     summary = lots.groupby("lot_type").agg(lots=("acres", "size"), acres=("acres", "sum"), homes_now=("homes_now", "sum"),
                                            allowed=("allowed", "sum"), room=("room", "sum"))
     print(summary.sort_values("room", ascending=False).round(0).astype(int).to_string())
-    unsure = lots[lots.homes_uncertain]
-    print(f"\nHome count uncertain: {len(unsure)} mixed-use lots, room for {unsure.room.sum():.0f}")
+    print(f"\nHomes estimated on {lots.homes_estimated.sum()} lots with missing records")
     zoned = lots[lots.adopted_zone.notna()]
     print(f"Adopted plan: {len(zoned)} lots, {zoned.acres.sum():.0f} acres, {zoned.homes_now.sum():,.0f} homes now, "
           f"{zoned.adopted_allowed.sum():,.0f} allowed, room for {zoned.adopted_room.sum():,.0f}")

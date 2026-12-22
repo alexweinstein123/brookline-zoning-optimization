@@ -9,7 +9,7 @@ from scipy.sparse.csgraph import connected_components
 
 FEET = 0.3048
 STREET_FEET = 160  # Beacon Street, the widest street Brookline's adopted plan crosses
-OFF_LIMITS = "civic, religious or care"
+OFF_LIMITS = "civic, care or affordable housing"
 
 
 def group_touching(shapes: gpd.GeoSeries, gap_feet: float = 0) -> np.ndarray:
@@ -21,7 +21,7 @@ def group_touching(shapes: gpd.GeoSeries, gap_feet: float = 0) -> np.ndarray:
 
 
 def can_rezone(lots: gpd.GeoDataFrame) -> pd.Series:
-    """Leave out civic, religious and care sites, and Harvard Street, which got its own new zoning in 2023."""
+    """Leave out civic sites, care homes and affordable housing, and Harvard Street, which got its own new zoning in 2023."""
     return (lots.lot_type != OFF_LIMITS) & ~lots.address.fillna("").str.contains("HARVARD ST,")
 
 

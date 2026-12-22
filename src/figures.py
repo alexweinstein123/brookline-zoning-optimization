@@ -38,8 +38,8 @@ def draw_map(lots, land):
         ax.set_title(f"{name}\n", loc="left", fontsize=14, fontweight="bold")
         ax.text(0, 1.012, f"Room for {plan.room.sum():,.0f} more homes on {plan.acres.sum():.0f} acres",
                 transform=ax.transAxes, fontsize=12, color=MUTED)
-    fig.text(0.01, 0.005, "Dots are rapid transit stations. Both plans are scored with the same building rules, and leave out civic, "
-             "religious and care sites\nand Harvard Street. Room is what zoning could allow, not a forecast. "
+    fig.text(0.01, 0.005, "Dots are rapid transit stations. Both plans are scored with the same building rules, and leave out civic sites, "
+             "care homes, affordable housing\nand Harvard Street. Room is what zoning could allow, not a forecast. "
              "Data: EOHLC, MassGIS, Town of Brookline.", fontsize=9.5, color=MUTED)
     fig.tight_layout(rect=(0, 0.07, 1, 1))
     fig.savefig(FIGURES / "plan_map.png", dpi=170, facecolor="white")
@@ -47,18 +47,18 @@ def draw_map(lots, land):
 
 def draw_tradeoff():
     table = pd.read_csv(RESULTS / "scenarios.csv")
-    curve = table[table.version.str.contains("Main|single-family")].sort_values("single_family_lots")
+    curve = table[table.version.str.contains("Main|to 100|to 250")].sort_values("single_family_lots")
     adopted = table.adopted_room[0]
     fig, ax = plt.subplots(figsize=(8.5, 5.2))
     ax.plot(curve.single_family_lots, curve.best_room, color=ORANGE, linewidth=2, marker="o", markersize=8, markeredgecolor="white")
     ax.plot(curve.single_family_lots.iloc[0], adopted, color=BLUE, marker="o", markersize=10, markeredgecolor="white", linestyle="")
-    for row in curve.iloc[:-1].itertuples():
+    for row in curve.itertuples():
         ax.annotate(f"{row.best_room:,}", (row.single_family_lots, row.best_room), xytext=(8, -14), textcoords="offset points", fontsize=10)
     ax.annotate(f"Brookline's adopted plan: {adopted:,.0f}", (curve.single_family_lots.iloc[0], adopted),
                 xytext=(11, -4), textcoords="offset points", fontsize=10.5,
                 bbox=dict(facecolor="white", edgecolor="none", pad=1.5))
-    ax.annotate("Optimized plans", (175, 6750), xytext=(-8, 14), textcoords="offset points", fontsize=10.5, ha="right")
-    ax.set(ylim=(0, 10000), xlim=(0, 560))
+    ax.annotate("Optimized plans", (65, 6880), xytext=(-6, 10), textcoords="offset points", fontsize=10.5, ha="right")
+    ax.set(ylim=(0, 10000), xlim=(0, 200))
     ax.set_xlabel("Single-family lots included in the plan", color=MUTED)
     ax.set_ylabel("Room for more homes", color=MUTED)
     ax.yaxis.set_major_formatter("{x:,.0f}")

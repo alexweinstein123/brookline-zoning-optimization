@@ -3,6 +3,9 @@
 This is an integer program solved with OR-Tools CP-SAT. Each block is either in the plan or not.
 Connected districts are enforced with a flow: every district has one starting block that sends out an
 acre of flow for each acre in the district, and flow can only move between chosen, neighboring blocks.
+
+The solver is slow to find a first plan, so quick_search() finds a good one for it to improve. The solver then
+also measures how far that could be from the best possible plan.
 """
 
 from dataclasses import dataclass
@@ -30,17 +33,33 @@ class Plan:
         return self.best_possible / self.room - 1 if self.room else float("inf")
 
 
+def links(blocks, pairs):
+    """List each block's neighbors."""
+    next_to = [[] for _ in range(len(blocks))]
+    for i, j in pairs:
+        next_to[i].append(j)
+        next_to[j].append(i)
+    return next_to
+
+
+def quick_search(blocks, pairs, max_acres, max_single_family=None, room="room", allowed="allowed",
+                 max_districts=MAX_DISTRICTS, min_homes=MIN_HOMES, min_acres=MIN_ACRES, seconds=40, seed=0):
+    """Find a good plan with a random search. Returns its blocks, or None if no plan followed every rule."""
+    columns = [blocks[c].astype(int).tolist() for c in (room, allowed, "single_family")]
+    if max_single_family is None:
+        max_single_family = sum(columns[2])
+    return anneal([round(a * SCALE) for a in blocks.acres], *columns, links(blocks, pairs), int(max_acres * SCALE),
+                  min_acres * SCALE, max_single_family, min_homes, max_districts, MIN_DISTRICT_ACRES * SCALE, seconds, seed)
+
+
 def solve(blocks, pairs, max_acres, max_single_family=None, room="room", allowed="allowed",
           max_districts=MAX_DISTRICTS, min_homes=MIN_HOMES,
-          min_acres=MIN_ACRES, seconds=60, workers=8, search_seconds=12) -> Plan | None:
+          min_acres=MIN_ACRES, seconds=60, workers=8, start=None) -> Plan | None:
     acres = [round(a * SCALE) for a in blocks.acres]
     homes, capacity = blocks[room].astype(int).tolist(), blocks[allowed].astype(int).tolist()
     budget, smallest = int(max_acres * SCALE), MIN_DISTRICT_ACRES * SCALE
     every = range(len(blocks))
-    next_to = [[] for _ in every]
-    for i, j in pairs:
-        next_to[i].append(j)
-        next_to[j].append(i)
+    next_to = links(blocks, pairs)
 
     m = cp_model.CpModel()
     chosen = [m.new_bool_var(f"block{i}") for i in every]
@@ -52,9 +71,9 @@ def solve(blocks, pairs, max_acres, max_single_family=None, room="room", allowed
     m.add(total <= budget)
     m.add(total >= min_acres * SCALE)
     m.add(sum(c * x for c, x in zip(capacity, chosen)) >= min_homes)
+
     if max_single_family is not None:
         m.add(sum(int(s) * x for s, x in zip(blocks.single_family, chosen)) <= max_single_family)
-
     m.add(sum(first) <= max_districts)
     m.add_exactly_one(main)
     flows = {}
@@ -78,10 +97,7 @@ def solve(blocks, pairs, max_acres, max_single_family=None, room="room", allowed
         m.add(supply[i] + sum(inflow[i]) == sum(outflow[i]) + acres[i] * chosen[i])
 
     m.maximize(sum(r * x for r, x in zip(homes, chosen)))
-    single_family = blocks.single_family.astype(int).tolist()
-    start = anneal(acres, homes, capacity, single_family, next_to, budget, min_acres * SCALE,
-                   sum(single_family) if max_single_family is None else max_single_family, min_homes,
-                   max_districts, smallest, search_seconds)
+
     if start is not None:
         start_supply, start_flows = spread_flow(start, next_to, acres)
         biggest = max(start_supply, key=start_supply.get)

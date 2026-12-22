@@ -11,6 +11,7 @@ import requests
 
 RAW = Path(__file__).parents[1] / "data" / "raw"
 ATLAS = "https://services1.arcgis.com/hGdibHYSPO59RG1h/arcgis/rest/services/MBTA_Communities_3A_District_Atlas/FeatureServer"
+RAIL = "https://arcgisserver.digital.mass.gov/arcgisserver/rest/services/AGOL/MBTA_Rapid_Transit/FeatureServer/4"
 TAX = "https://arcgisserver.digital.mass.gov/arcgisserver/rest/services/AGOL/L3Parcels_feature_service/FeatureServer/0"
 PAGE = 2000
 
@@ -42,7 +43,7 @@ if __name__ == "__main__":
     RAW.mkdir(parents=True, exist_ok=True)
     # Owner names are left out on purpose: the analysis doesn't need them
     tables = {
-        "tax_records.csv": (TAX, "TOWN_ID=46", "OBJECTID,LOC_ID,PROP_ID,USE_CODE,UNITS,YEAR_BUILT,LAND_VAL,BLDG_VAL,TOTAL_VAL"),
+        "tax_records.csv": (TAX, "TOWN_ID=46", "OBJECTID,LOC_ID,PROP_ID,USE_CODE,UNITS,YEAR_BUILT,BLD_AREA,LAND_VAL,BLDG_VAL,TOTAL_VAL"),
         "adopted_lots.csv": (f"{ATLAS}/1", "MUNI='Brookline'", "OBJECTID,LOC_ID,ZONECOD,PRCL_SF,TTL_E_L,F_L_M__,RB_RSDN"),
         "adopted_districts.csv": (f"{ATLAS}/0", "MUNI='Brookline'",
                                   "OBJECTID,ZONECOD,ZONENAM,ACRS_CM,STORIES,FAR,LOTCOV,OSRQ_PC,PRKNPDU,MFUC_DIST"),
@@ -51,3 +52,9 @@ if __name__ == "__main__":
         table = fetch(*args)
         table.to_csv(RAW / name, index=False)
         print(f"{name}: {len(table):,} rows")
+
+    params = {"where": "LINE='GREEN'", "outFields": "ROUTE", "outSR": 4326, "f": "geojson"}
+    response = requests.get(f"{RAIL}/query", params=params, timeout=60)
+    response.raise_for_status()
+    (RAW / "green_line.geojson").write_text(response.text, encoding="utf-8")
+    print("green_line.geojson: saved")
