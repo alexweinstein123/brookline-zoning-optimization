@@ -2,7 +2,7 @@
 
 Massachusetts requires towns with MBTA service to allow apartment buildings near transit. Brookline met the rule with a plan covering mostly land that already has apartments. This project asks: **with the same amount of land and the same building rules, which blocks would leave the most room for new homes?**
 
-Read the [two-page memo](memo/brookline_zoning_memo.pdf) for the findings and recommendations.
+**[Explore the interactive map](https://alexweinstein123.github.io/brookline-zoning-optimization/)** or read the [two-page memo](memo/brookline_zoning_memo.pdf).
 
 ![Map of Brookline's adopted plan and the optimized plan](figures/plan_map.png)
 
@@ -75,6 +75,7 @@ python -m venv .venv
 .venv/Scripts/python src/build_lots.py
 .venv/Scripts/python src/scenarios.py
 .venv/Scripts/python src/figures.py
+.venv/Scripts/python src/web_map.py
 .venv/Scripts/python -m pytest
 ```
 

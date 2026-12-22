@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Room for homes near transit in Brookline</title>
+<meta name="description" content="Compare Brookline's adopted zoning plan with an optimized plan, lot by lot.">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; height: 100vh; height: 100dvh; display: flex; font: 15px/1.45 system-ui, "Segoe UI", sans-serif; color: #191919; }
+  #panel { width: 340px; padding: 22px; overflow-y: auto; border-right: 1px solid #e7e7e7; }
+  #map { flex: 1; min-height: 0; background: #f4f4f4; }
+  h1 { font-size: 21px; line-height: 1.25; margin: 0 0 8px; }
+  p { margin: 0 0 14px; }
+  .plans { display: flex; border: 1px solid #767676; border-radius: 8px; overflow: hidden; margin: 16px 0; }
+  .plans button { flex: 1; padding: 10px 4px; border: 0; background: white; font: inherit; color: inherit; cursor: pointer; }
+  .plans button[aria-pressed=true] { background: #191919; color: white; font-weight: 600; }
+  .plans button:focus-visible { outline: 3px solid #257de0; outline-offset: -3px; }
+  #room { font-size: 40px; font-weight: 700; line-height: 1.1; }
+  dl { display: grid; grid-template-columns: 1fr auto; gap: 5px 12px; margin: 14px 0 20px; }
+  dt { color: #595959; } dd { margin: 0; text-align: right; }
+  h2 { font-size: 15px; margin: 0 0 6px; }
+  .key { display: flex; align-items: center; gap: 8px; margin: 3px 0; }
+  .key i { width: 18px; height: 14px; border-radius: 3px; flex: none; }
+  .key .dot { width: 11px; height: 11px; border-radius: 50%; margin: 0 3.5px; background: #191919; }
+  .note { font-size: 13px; color: #595959; margin-top: 18px; }
+  a { color: #1757ac; }
+  .leaflet-tile-pane { filter: grayscale(1) opacity(.5); }
+  .leaflet-popup-content { font-size: 14px; line-height: 1.5; }
+  @media (max-width: 720px) {
+    body { flex-direction: column; }
+    #panel { width: 100%; max-height: 50%; padding: 14px 16px; border-right: 0; border-bottom: 1px solid #e7e7e7; }
+    h1 { font-size: 18px; } #room { font-size: 30px; } .plans { margin: 10px 0; }
+  }
+</style>
+</head>
+<body>
+<section id="panel">
+  <h1>Where could Brookline make room for more homes near transit?</h1>
+  <p>Both plans zone the same amount of land with the same building rules. Only the location changes. Select a lot for details.</p>
+  <div class="plans" role="group" aria-label="Choose a plan">
+    <button data-plan="adopted">Adopted plan</button>
+    <button data-plan="optimized">Optimized plan</button>
+  </div>
+  <div aria-live="polite">
+    <div id="room"></div>
+    <div>more homes would fit</div>
+    <dl id="facts"></dl>
+  </div>
+  <h2>Room for more homes on each lot</h2>
+  <div id="legend"></div>
+  <p class="note">Room is what zoning could allow, minus the homes already there. It isn't a forecast of what would be built. Both plans leave out civic sites, care homes, affordable housing and Harvard Street.</p>
+  <p class="note"><a href="https://github.com/alexweinstein123/brookline-zoning-optimization">Code and method</a> · <a href="https://github.com/alexweinstein123/brookline-zoning-optimization/blob/main/memo/brookline_zoning_memo.pdf">Two-page memo</a><br>By Alex Weinstein</p>
+</section>
+<div id="map"></div>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+<script src="data.js"></script>
+<script>
+  // Largest first: a lot gets the color of the first row it reaches
+  const STEPS = [[50, "#0e3d7e", "50 or more"], [20, "#1b64be", "20 to 49"], [5, "#338ced", "5 to 19"], [1, "#9dc8f7", "1 to 4"], [0, "#f47230", "None"]];
+  const color = room => STEPS.find(([least]) => room >= least)[1];
+  const number = n => n.toLocaleString("en-US");
+
+  const map = L.map("map", { preferCanvas: true, zoomSnap: 0.25 });
+  L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+    maxZoom: 19,
+    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors | Lots: MassGIS, EOHLC, Town of Brookline',
+  }).addTo(map);
+
+  function popup({ properties: lot }) {
+    const box = document.createElement("div");
+    const lines = [
+      lot.address || "No address listed",
+      `${lot.lot_type[0].toUpperCase()}${lot.lot_type.slice(1)}, ${lot.acres} acres`,
+      `Homes now: ${number(lot.homes_now)}${lot.homes_estimated ? " (estimated)" : ""}`,
+      `Homes allowed: ${number(lot.allowed)}`,
+      `Room for more: ${number(lot.room)}`,
+    ];
+    lines.forEach((text, i) => {
+      const row = document.createElement(i === 0 || i === 4 ? "strong" : "span");
+      row.style.display = "block";
+      row.textContent = text;
+      box.append(row);
+    });
+    return box;
+  }
+
+  const layers = {};
+  for (const plan of ["adopted", "optimized"]) {
+    layers[plan] = L.geoJSON(LOTS, {
+      filter: lot => lot.properties[plan],
+      style: lot => ({ color: "white", weight: 0.3, fillColor: color(lot.properties.room), fillOpacity: 0.88 }),
+      onEachFeature: (lot, layer) => layer.bindPopup(() => popup(lot)),
+    });
+  }
+  STATIONS.forEach(at => L.circleMarker(at, { radius: 4.5, color: "white", weight: 1.5, fillColor: "#191919", fillOpacity: 1 })
+    .bindTooltip("Rapid transit station").addTo(map));
+
+  function show(plan) {
+    for (const [name, layer] of Object.entries(layers)) name === plan ? layer.addTo(map).bringToBack() : layer.remove();
+    map.closePopup();
+    document.querySelectorAll("[data-plan]").forEach(b => b.setAttribute("aria-pressed", b.dataset.plan === plan));
+    const t = TOTALS[plan];
+    document.getElementById("room").textContent = number(t.room);
+    const facts = [["Land", `${t.acres} acres`], ["Homes there now", number(t.homes_now)], ["Lots with no room", `${number(t.full)} of ${number(t.lots)}`],
+      ["Single-family lots", t.single_family], ["Commercial land", `${t.commercial} acres`]];
+    document.getElementById("facts").replaceChildren(...facts.flatMap(([name, value]) => {
+      const dt = document.createElement("dt"), dd = document.createElement("dd");
+      dt.textContent = name; dd.textContent = value;
+      return [dt, dd];
+    }));
+  }
+
+  document.getElementById("legend").innerHTML = STEPS.map(([, fill, label]) => `<div class="key"><i style="background:${fill}"></i>${label}</div>`).join("")
+    + '<div class="key"><i class="dot"></i>Rapid transit station</div>';
+  document.querySelectorAll("[data-plan]").forEach(b => b.addEventListener("click", () => show(b.dataset.plan)));
+  const everything = layers.adopted.getBounds().extend(layers.optimized.getBounds());
+  const fit = () => map.fitBounds(everything, { padding: [15, 15], animate: false });
+  let moved = false;
+  map.getContainer().addEventListener("pointerdown", () => { moved = true; });
+  map.on("resize", () => { if (!moved) fit(); });
+  fit();
+  show("optimized");
+</script>
+</body>
+</html>
